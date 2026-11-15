@@ -36,6 +36,12 @@ CHECK_EVERY = 1.0         # bird check while there is motion (seconds)
 CHECK_EVERY_OCC = 5.0     # bird check while occupied (a bird may sit still)
 MOTION_NOTIFY_EVERY = 60  # seconds between two motion messages
 SNAP_EVERY = 3            # seconds between two saved pictures
+SNAP_LONG_AFTER = 120     # once a visit lasts longer than this many seconds ...
+SNAP_QUIET_AFTER = 30     # ... and nothing has moved for this long ...
+SNAP_EVERY_LONG = 300     # ... save a picture only this often (roosting, brooding)
+IDLE_CHECK_EVERY = 60     # look without motion every this many seconds (0 = off)
+EMPTY_PICTURE = True      # save a picture of the empty box after every visit
+STREAM_TIMEOUT = 30       # no new frame for this long: exit, systemd restarts the watch
 SNAP_DIR = Path.home() / "nestbox" / "snaps"
 MAX_SNAPS = 1500
 # Second copy without the green frame, for the next round of training. None = off.
@@ -57,6 +63,8 @@ MASTODON_VISIBILITY = "public"
 MASTODON_LANGUAGE = "en"
 MASTODON_TAGS = "#birds #nestbox"
 MASTODON_GAP = 600        # seconds between two posts
+MASTODON_PICK_FROM = 0.79  # pictures with at least this model value may be posted
+MASTODON_PICK_RANGE = 0.15  # weak visits: this far below the best picture instead
 MASTODON_ALT = ("Black-and-white infrared photograph taken inside a wooden nest box, "
                 "looking down from the roof. A bird is visible in the box.")
 # {date}, {time} and {duration} are filled in.
@@ -77,7 +85,7 @@ MASTODON_TEXTS_RARE = [   # turn up now and then, see MASTODON_RARE_SHARE
 MASTODON_RARE_SHARE = 0.2  # 0.0 = never, 1.0 = always
 # ------------------------------
 
-latest = {"frame": None, "ok": False}
+latest = {"frame": None, "ok": False, "time": 0.0}
 
 MONTHS = ["January", "February", "March", "April", "May", "June",
           "July", "August", "September", "October", "November", "December"]
@@ -101,6 +109,7 @@ def reader():
             if not ok:
                 break
             latest["frame"] = frame
+            latest["time"] = time.time()
             latest["ok"] = True
         cap.release()
         latest["ok"] = False
@@ -225,8 +234,7 @@ class Visit:
         self.birds = 0          # number of model hits since it started
         self.start = 0.0
         self.held = False       # "occupied" was held back and already logged
-        self.picture = None     # best saved picture of this visit (no frame drawn)
-        self.picture_value = 0.0
+        self.pictures = []      # saved bird pictures of this visit as (path, value)
         self.last_visit = None  # details for the Mastodon post
 
     def values(self):
@@ -240,7 +248,7 @@ class Visit:
         self.bird_hits = [t for t in self.bird_hits if now - t <= HIT_WINDOW]
         if not self.occupied and not self.hits:
             self.best, self.birds, self.start, self.held = 0.0, 0, now, False
-            self.picture, self.picture_value = None, 0.0
+            self.pictures = []
         self.best = max(self.best, best)
         if n_birds:
             self.birds += 1
@@ -260,9 +268,25 @@ class Visit:
         return out
 
     def keep_picture(self, path, value):
-        """Keeps the picture with the highest model value of this visit."""
-        if path and value > self.picture_value:
-            self.picture, self.picture_value = path, value
+        """Adds a saved picture to the ones this visit can post."""
+        if path:
+            self.pictures.append((path, value))
+
+    def picture_for_post(self):
+        """Picks the picture for the Mastodon post.
+
+        Every picture from MASTODON_PICK_FROM upwards may be chosen. If the whole
+        visit stays below that, the distance to the best picture counts instead:
+        everything at most MASTODON_PICK_RANGE below it. The best picture is
+        always among them. One is drawn at random, because the highest value
+        nearly always falls on the same pose, bird fully in view from above,
+        and the posts all looked alike.
+        """
+        if not self.pictures:
+            return None
+        best = max(p[1] for p in self.pictures)
+        limit = min(MASTODON_PICK_FROM, best - MASTODON_PICK_RANGE)
+        return random.choice([p for p in self.pictures if p[1] >= limit])[0]
 
     def empty(self, now):
         """Returns the extra text for "empty" once it is time, otherwise None."""
@@ -272,7 +296,7 @@ class Visit:
             self.last_visit = {
                 "start": datetime.fromtimestamp(self.start),
                 "duration": duration,
-                "picture": self.picture,
+                "picture": self.picture_for_post(),
             }
             self.occupied = False
             self.hits = []
@@ -342,10 +366,17 @@ def main():
     last_snap = 0.0
     last_motion_msg = 0.0
     last_seen = None
+    suspect_until = 0.0    # after a hit without motion, check quickly until then
+    last_motion = 0.0
 
     while True:
         time.sleep(0.07)
         frame = latest["frame"]
+        # Watchdog: the stream counts as connected but delivers nothing.
+        # A reader thread that hangs cannot be rescued, so exit and let systemd restart.
+        if latest["ok"] and time.time() - latest["time"] > STREAM_TIMEOUT:
+            log(f"No frame from the stream for {STREAM_TIMEOUT} s, exiting")
+            sys.exit(1)
         if frame is None or frame is last_seen:
             continue
         last_seen = frame
@@ -362,27 +393,46 @@ def main():
             continue
 
         now = time.time()
+        if motion:
+            last_motion = now
         if motion and now - last_motion_msg > MOTION_NOTIFY_EVERY:
             last_motion_msg = now
             notify("motion")
 
         interval = CHECK_EVERY_OCC if visit.occupied else CHECK_EVERY
-        if (motion or visit.occupied) and now - last_check >= interval:
+        suspect = now < suspect_until
+        due = (motion or visit.occupied or suspect) and now - last_check >= interval
+        # A bird that sits still causes no motion, so look once in a while anyway.
+        idle_look = (not due and not motion and not visit.occupied and not suspect
+                     and IDLE_CHECK_EVERY > 0 and now - last_check >= IDLE_CHECK_EVERY)
+        if due or idle_look:
             last_check = now
             boxes = find_birds(frame)
             birds = [b for b in boxes if b[4] >= BIRD_CONF]
             best = max((b[4] for b in boxes), default=0.0)
+            if idle_look and not birds:
+                continue               # empty box, nothing to report
+            if birds and not motion and not visit.occupied:
+                if idle_look:
+                    log(f"Idle look: bird without motion (confidence {best:.2f})")
+                suspect_until = now + HIT_WINDOW
+            # On a long visit with a bird that sits still, save less often, or one
+            # night pushes every older picture out. If it moves, the full rate applies.
+            quiet = (visit.occupied and now - visit.start > SNAP_LONG_AFTER
+                     and now - last_motion > SNAP_QUIET_AFTER)
+            snap_every = SNAP_EVERY_LONG if quiet else SNAP_EVERY
             # Evaluate first: at the start of a visit check() resets everything,
-            # including the picture kept so far. Only then save and keep a picture.
+            # including the pictures kept so far. Only then save and keep a picture.
+            # Do not swap the order, or the first picture of a visit is lost.
             messages = visit.check(now, motion, best, len(birds))
             if birds:
                 log(f"Bird detected (confidence {best:.2f})")
-                if now - last_snap >= SNAP_EVERY:
+                if now - last_snap >= snap_every:
                     visit.keep_picture(save_snap(frame, "bird", birds), best)
                     last_snap = now
             elif motion:
                 log(f"Motion, but no bird detected (best value {best:.2f})")
-                if now - last_snap >= SNAP_EVERY:
+                if now - last_snap >= snap_every:
                     save_snap(frame, "nobird", boxes)
                     last_snap = now
             for kind, text in messages:
@@ -394,6 +444,8 @@ def main():
         empty_text = visit.empty(now)
         if empty_text is not None:
             notify("empty", empty_text)
+            if EMPTY_PICTURE:
+                save_snap(frame, "empty")   # the box without a bird as it looks now, for training
             done = visit.last_visit
             if done:
                 mastodon_post(done["picture"], done["start"], done["duration"])

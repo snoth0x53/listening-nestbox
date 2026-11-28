@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-14",
+ "updated": "2026-11-28",
  "events": [
   {
    "date": "2026-10-12",
@@ -150,6 +150,90 @@
    "time": "14:50",
    "kind": "visit",
    "note": "Stayed inside for almost two minutes, the longest visit so far. Seventeen model hits, up to 0.92. For a few seconds it sat so close to the lens that the picture blurred and the model lost it."
+  },
+  {
+   "date": "2026-11-19",
+   "time": "10:29",
+   "kind": "visit",
+   "note": "A short look, head and beak at the entrance."
+  },
+  {
+   "date": "2026-11-20",
+   "time": "08:39",
+   "kind": "visit",
+   "note": "A great tit stayed over two minutes, 26 model hits up to 0.96."
+  },
+  {
+   "date": "2026-11-20",
+   "time": "09:36",
+   "kind": "visit",
+   "note": "Back an hour later for about a minute and a quarter."
+  },
+  {
+   "date": "2026-11-20",
+   "time": "10:04",
+   "kind": "visit",
+   "note": "In and out within seconds. Model score 0.97, the highest so far."
+  },
+  {
+   "date": "2026-11-20",
+   "time": "13:37",
+   "kind": "visit",
+   "note": "A short look."
+  },
+  {
+   "date": "2026-11-21",
+   "time": "12:31",
+   "kind": "visit",
+   "note": "The great tit again, about a minute inside."
+  },
+  {
+   "date": "2026-11-22",
+   "time": "08:32",
+   "kind": "visit",
+   "note": "Hung in the entrance for a minute, then stayed more than three minutes, the longest visit so far."
+  },
+  {
+   "date": "2026-11-22",
+   "time": "10:03",
+   "kind": "visit",
+   "note": "Back for about a minute and a quarter."
+  },
+  {
+   "date": "2026-11-23",
+   "time": "10:35",
+   "kind": "visit",
+   "note": "A short look."
+  },
+  {
+   "date": "2026-11-23",
+   "time": "11:51",
+   "kind": "visit",
+   "note": "A short look."
+  },
+  {
+   "date": "2026-11-26",
+   "time": "11:06",
+   "kind": "visit",
+   "note": "A short look."
+  },
+  {
+   "date": "2026-11-26",
+   "time": "11:46",
+   "kind": "visit",
+   "note": "Hung in the entrance for almost two minutes without coming in."
+  },
+  {
+   "date": "2026-11-26",
+   "time": "13:06",
+   "kind": "visit",
+   "note": "The blue tit is back, just over a minute inside."
+  },
+  {
+   "date": "2026-11-26",
+   "time": "14:18",
+   "kind": "visit",
+   "note": "A short look."
   }
  ]
 }

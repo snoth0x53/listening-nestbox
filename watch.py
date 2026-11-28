@@ -65,6 +65,8 @@ MASTODON_TAGS = "#birds #nestbox"
 MASTODON_GAP = 600        # seconds between two posts
 MASTODON_PICK_FROM = 0.79  # pictures with at least this model value may be posted
 MASTODON_PICK_RANGE = 0.15  # weak visits: this far below the best picture instead
+MASTODON_TOP_EDGE = 5     # frames starting this close to the top edge (pixels) mostly show
+                          # a beak in the entrance hole: only post them if there is nothing else
 MASTODON_ALT = ("Black-and-white infrared photograph taken inside a wooden nest box, "
                 "looking down from the roof. A bird is visible in the box.")
 # {date}, {time} and {duration} are filled in.
@@ -234,7 +236,7 @@ class Visit:
         self.birds = 0          # number of model hits since it started
         self.start = 0.0
         self.held = False       # "occupied" was held back and already logged
-        self.pictures = []      # saved bird pictures of this visit as (path, value)
+        self.pictures = []      # saved bird pictures of this visit as (path, value, at top edge)
         self.last_visit = None  # details for the Mastodon post
 
     def values(self):
@@ -267,10 +269,10 @@ class Visit:
                 out.append(("occupied", f"  {self.values()}"))
         return out
 
-    def keep_picture(self, path, value):
+    def keep_picture(self, path, value, top=False):
         """Adds a saved picture to the ones this visit can post."""
         if path:
-            self.pictures.append((path, value))
+            self.pictures.append((path, value, top))
 
     def picture_for_post(self):
         """Picks the picture for the Mastodon post.
@@ -281,12 +283,18 @@ class Visit:
         always among them. One is drawn at random, because the highest value
         nearly always falls on the same pose, bird fully in view from above,
         and the posts all looked alike.
+
+        Pictures whose frame touches the top edge mostly show just a head and a
+        beak in the entrance hole. They are only used when the visit has
+        nothing else.
         """
         if not self.pictures:
             return None
-        best = max(p[1] for p in self.pictures)
+        inside = [p for p in self.pictures if not p[2]]
+        pool = inside or self.pictures
+        best = max(p[1] for p in pool)
         limit = min(MASTODON_PICK_FROM, best - MASTODON_PICK_RANGE)
-        return random.choice([p for p in self.pictures if p[1] >= limit])[0]
+        return random.choice([p for p in pool if p[1] >= limit])[0]
 
     def empty(self, now):
         """Returns the extra text for "empty" once it is time, otherwise None."""
@@ -428,7 +436,9 @@ def main():
             if birds:
                 log(f"Bird detected (confidence {best:.2f})")
                 if now - last_snap >= snap_every:
-                    visit.keep_picture(save_snap(frame, "bird", birds), best)
+                    strongest = max(birds, key=lambda b: b[4])
+                    top = strongest[1] <= MASTODON_TOP_EDGE
+                    visit.keep_picture(save_snap(frame, "bird", birds), best, top)
                     last_snap = now
             elif motion:
                 log(f"Motion, but no bird detected (best value {best:.2f})")

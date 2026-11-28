@@ -49,7 +49,7 @@ TMPDIR=~/tmp ~/nestbox/venv/bin/pip install --no-cache-dir ultralytics opencv-py
 <p>Two things got better that were not expected. The new model finds a bird seen from behind, a wing from above, even a few tail feathers at the bottom edge, all of which the old one missed completely. And it does so without the extra look at the top strip of the picture, which the old setup needed, so a check now takes 1.1 instead of 1.5 seconds on the Pi.</p>
 <div class="note warn"><strong>The catch:</strong> this model has only ever seen an empty box. Once there is nest material in it, the scene changes completely and it will have to be trained again. That is the price of a model that fits one box so well.</div>
 <h2 id="posts">The reports</h2>
-<p>When a visit ends, the box draws one of the good pictures from that visit at random, the copy without the green frame, and publishes it with a short caption. Good means a score of 0.79 or more; on a weak visit it means close to the best picture instead, so the best one is always among the candidates. The captions are picked at random from a handful of templates, in the same deadpan register as the <a href="results.html">field guide</a>. Date, time and duration are filled in. Nothing else about the visit leaves the Pi, and the pictures carry no metadata at all.</p>
+<p>When a visit ends, the box draws one of the good pictures from that visit at random, the copy without the green frame, and publishes it with a short caption. Good means a score of 0.79 or more; on a weak visit it means close to the best picture instead, so the best one is always among the candidates. Pictures that show only a head and a beak in the entrance hole are left out, unless the visit has nothing else. The captions are picked at random from a handful of templates, in the same deadpan register as the <a href="results.html">field guide</a>. Date, time and duration are filled in. Nothing else about the visit leaves the Pi, and the pictures carry no metadata at all.</p>
 <p>It posts at most once per visit, with a ten minute gap, and only when the model actually saw a bird. A false alarm never becomes a post.</p>
 <p><strong>Rebuilding this without the posting part takes one line.</strong> In the settings block at the top of the script, in the section marked <em>Mastodon</em>, set <code>MASTODON = False</code>. Nothing else needs changing: the box keeps watching, keeps telling Home Assistant and keeps its pictures to itself.</p>
 <div class="note warn"><strong>Think before switching it on.</strong> Once it posts, the pictures are public. If you open the box while the service is running, your hand or your face may well end up in one. Switch the posting off, or stop the service altogether, before you touch the box.</div>
@@ -122,6 +122,8 @@ MASTODON_TAGS = &quot;#birds #nestbox&quot;
 MASTODON_GAP = 600        # seconds between two posts
 MASTODON_PICK_FROM = 0.79  # pictures with at least this model value may be posted
 MASTODON_PICK_RANGE = 0.15  # weak visits: this far below the best picture instead
+MASTODON_TOP_EDGE = 5     # frames starting this close to the top edge (pixels) mostly show
+                          # a beak in the entrance hole: only post them if there is nothing else
 MASTODON_ALT = (&quot;Black-and-white infrared photograph taken inside a wooden nest box, &quot;
                 &quot;looking down from the roof. A bird is visible in the box.&quot;)
 # {date}, {time} and {duration} are filled in.
@@ -291,7 +293,7 @@ class Visit:
         self.birds = 0          # number of model hits since it started
         self.start = 0.0
         self.held = False       # &quot;occupied&quot; was held back and already logged
-        self.pictures = []      # saved bird pictures of this visit as (path, value)
+        self.pictures = []      # saved bird pictures of this visit as (path, value, at top edge)
         self.last_visit = None  # details for the Mastodon post
 
     def values(self):
@@ -324,10 +326,10 @@ class Visit:
                 out.append((&quot;occupied&quot;, f&quot;  {self.values()}&quot;))
         return out
 
-    def keep_picture(self, path, value):
+    def keep_picture(self, path, value, top=False):
         &quot;&quot;&quot;Adds a saved picture to the ones this visit can post.&quot;&quot;&quot;
         if path:
-            self.pictures.append((path, value))
+            self.pictures.append((path, value, top))
 
     def picture_for_post(self):
         &quot;&quot;&quot;Picks the picture for the Mastodon post.
@@ -338,12 +340,18 @@ class Visit:
         always among them. One is drawn at random, because the highest value
         nearly always falls on the same pose, bird fully in view from above,
         and the posts all looked alike.
+
+        Pictures whose frame touches the top edge mostly show just a head and a
+        beak in the entrance hole. They are only used when the visit has
+        nothing else.
         &quot;&quot;&quot;
         if not self.pictures:
             return None
-        best = max(p[1] for p in self.pictures)
+        inside = [p for p in self.pictures if not p[2]]
+        pool = inside or self.pictures
+        best = max(p[1] for p in pool)
         limit = min(MASTODON_PICK_FROM, best - MASTODON_PICK_RANGE)
-        return random.choice([p for p in self.pictures if p[1] &gt;= limit])[0]
+        return random.choice([p for p in pool if p[1] &gt;= limit])[0]
 
     def empty(self, now):
         &quot;&quot;&quot;Returns the extra text for &quot;empty&quot; once it is time, otherwise None.&quot;&quot;&quot;
@@ -485,7 +493,9 @@ def main():
             if birds:
                 log(f&quot;Bird detected (confidence {best:.2f})&quot;)
                 if now - last_snap &gt;= snap_every:
-                    visit.keep_picture(save_snap(frame, &quot;bird&quot;, birds), best)
+                    strongest = max(birds, key=lambda b: b[4])
+                    top = strongest[1] &lt;= MASTODON_TOP_EDGE
+                    visit.keep_picture(save_snap(frame, &quot;bird&quot;, birds), best, top)
                     last_snap = now
             elif motion:
                 log(f&quot;Motion, but no bird detected (best value {best:.2f})&quot;)
@@ -559,6 +569,8 @@ journalctl -u nestbox-watch -b --no-pager | tail -n 20</code></pre>
 <p>The reports had started to look alike. The highest score nearly always falls on the same pose, the bird fully in view from above, so the same kind of picture went out every time. Now the box draws at random from all good pictures of a visit.</p>
 <p>Reading the script again with winter in mind turned up three gaps. A tit roosting in the box overnight would have produced 720 pictures an hour and pushed every older one out of the folder, the training pictures included; a bird that sits still is now saved every five minutes instead. A bird the model lost for 90 seconds was reported gone and, without motion, never looked for again; the model now looks once a minute regardless. And a stream that hung without breaking left the script waiting forever; it now exits after 30 seconds without a frame and systemd starts it again.</p>
 <p>The fourth change is for spring. Pictures of the empty box only existed when something moved, and those are exactly the ones the next round of training needs once there is nest material inside. The box now saves one after every visit.</p>
+<h3>28 November: no more beaks</h3>
+<p>The model got so good at spotting a beak in the entrance hole, with scores up to 0.98, that four of the first ten reports showed little more than that. A frame that touches the top edge of the picture now marks such a view, and those pictures are only posted when a visit has nothing better.</p>
 <h3>What is still open</h3>
 <p>The new model has only ever seen an empty box in autumn and winter, lit by infrared. Nest material, daylight through the entrance hole in spring, and chicks are all scenes it does not know. It will need more pictures then, and the box now saves every picture a second time without the green frame, so the next round has clean material to work with.</p>
 <p>There is also a new risk that did not exist before. The model used to be a second opinion; now everything rests on it. If it ever mistakes something for a bird, the box says occupied straight away, and a picture of it is published. In testing that never happened, but the night-time shadows were only represented by 13 pictures. If it starts happening, the threshold goes up.</p>

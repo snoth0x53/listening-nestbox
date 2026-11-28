@@ -67,8 +67,11 @@ MASTODON_PICK_FROM = 0.79  # pictures with at least this model value may be post
 MASTODON_PICK_RANGE = 0.15  # weak visits: this far below the best picture instead
 MASTODON_TOP_EDGE = 5     # frames starting this close to the top edge (pixels) mostly show
                           # a beak in the entrance hole: only post them if there is nothing else
+MASTODON_HEAD_ONLY = True  # a visit with nothing but such pictures: True = post the best one, False = no report
 MASTODON_ALT = ("Black-and-white infrared photograph taken inside a wooden nest box, "
                 "looking down from the roof. A bird is visible in the box.")
+MASTODON_ALT_HEAD = ("Black-and-white infrared photograph taken inside a wooden nest box, "
+                     "looking down from the roof. A bird's head and beak show in the entrance hole at the top.")
 # {date}, {time} and {duration} are filled in.
 # One template of each kind is shown here; the running version has a handful per
 # list, so the reports do not repeat themselves. Write your own.
@@ -80,6 +83,9 @@ MASTODON_TEXTS_SHORT = [  # visits under 10 seconds
 ]
 MASTODON_TEXTS_LONG = [   # visits over 2 minutes
     "Incident report, {date}. Extended stay at {time}, {duration}. No lease has been signed.",
+]
+MASTODON_TEXTS_HEAD = [   # visits that only showed a head in the entrance hole
+    "Incident report, {date}. Preliminary inspection at {time}: beak only, {duration}. A full visit has not been scheduled.",
 ]
 MASTODON_TEXTS_RARE = [   # turn up now and then, see MASTODON_RARE_SHARE
     "Incident report, {date}. Entry recorded at {time}. The device remained {duration} and did not identify its operator.",
@@ -146,9 +152,15 @@ def duration_text(sec):
     return " ".join(parts) or "0 seconds"
 
 
-def post_text(start, duration_sec):
-    """Builds the caption from a random template."""
-    if MASTODON_TEXTS_RARE and random.random() < MASTODON_RARE_SHARE:
+def post_text(start, duration_sec, head_only=False):
+    """Builds the caption from a random template.
+
+    A visit that only showed a head always gets a template from
+    MASTODON_TEXTS_HEAD, so that caption and picture match.
+    """
+    if head_only and MASTODON_TEXTS_HEAD:
+        templates = MASTODON_TEXTS_HEAD
+    elif MASTODON_TEXTS_RARE and random.random() < MASTODON_RARE_SHARE:
         templates = MASTODON_TEXTS_RARE
     elif duration_sec < 10:
         templates = MASTODON_TEXTS_SHORT or MASTODON_TEXTS
@@ -168,14 +180,14 @@ last_post = 0.0
 post_lock = threading.Lock()
 
 
-def mastodon_send(picture, text, visibility=None):
+def mastodon_send(picture, text, visibility=None, alt=None):
     """Uploads the picture and publishes the post. Returns (ok, message)."""
     head = {"Authorization": f"Bearer {MASTODON_TOKEN}", "Accept": "application/json"}
     try:
         with open(picture, "rb") as f:
             answer = requests.post(f"{MASTODON_SERVER}/api/v2/media", headers=head,
                                    files={"file": (os.path.basename(picture), f, "image/jpeg")},
-                                   data={"description": MASTODON_ALT}, timeout=60)
+                                   data={"description": alt or MASTODON_ALT}, timeout=60)
         if answer.status_code not in (200, 202):
             return False, f"picture rejected ({answer.status_code})"
         media = answer.json().get("id")
@@ -199,7 +211,7 @@ def mastodon_send(picture, text, visibility=None):
         return False, f"{type(e).__name__}: {e}"
 
 
-def mastodon_post(picture, start, duration_sec):
+def mastodon_post(picture, start, duration_sec, head_only=False):
     """Checks the conditions and sends in a thread of its own."""
     global last_post
     if not MASTODON:
@@ -215,10 +227,11 @@ def mastodon_post(picture, start, duration_sec):
             log("Mastodon: too soon after the last post, nothing posted")
             return
         last_post = time.time()
-    text = post_text(start, duration_sec)
+    text = post_text(start, duration_sec, head_only)
+    alt = MASTODON_ALT_HEAD if head_only else MASTODON_ALT
 
     def work():
-        ok, message = mastodon_send(picture, text)
+        ok, message = mastodon_send(picture, text, alt=alt)
         log(("Mastodon: published " if ok else "Mastodon: ") + str(message))
 
     threading.Thread(target=work, daemon=True).start()
@@ -285,16 +298,18 @@ class Visit:
         and the posts all looked alike.
 
         Pictures whose frame touches the top edge mostly show just a head and a
-        beak in the entrance hole. They are only used when the visit has
-        nothing else.
+        beak in the entrance hole. If the visit has any other picture, they are
+        never used. If it has nothing else, the best of them is posted, without
+        drawing lots (MASTODON_HEAD_ONLY = True), or none at all (False).
         """
         if not self.pictures:
             return None
         inside = [p for p in self.pictures if not p[2]]
-        pool = inside or self.pictures
-        best = max(p[1] for p in pool)
+        if not inside:
+            return max(self.pictures, key=lambda p: p[1])[0] if MASTODON_HEAD_ONLY else None
+        best = max(p[1] for p in inside)
         limit = min(MASTODON_PICK_FROM, best - MASTODON_PICK_RANGE)
-        return random.choice([p for p in pool if p[1] >= limit])[0]
+        return random.choice([p for p in inside if p[1] >= limit])[0]
 
     def empty(self, now):
         """Returns the extra text for "empty" once it is time, otherwise None."""
@@ -305,6 +320,7 @@ class Visit:
                 "start": datetime.fromtimestamp(self.start),
                 "duration": duration,
                 "picture": self.picture_for_post(),
+                "head_only": bool(self.pictures) and all(p[2] for p in self.pictures),
             }
             self.occupied = False
             self.hits = []
@@ -458,7 +474,7 @@ def main():
                 save_snap(frame, "empty")   # the box without a bird as it looks now, for training
             done = visit.last_visit
             if done:
-                mastodon_post(done["picture"], done["start"], done["duration"])
+                mastodon_post(done["picture"], done["start"], done["duration"], done["head_only"])
 
 
 if __name__ == "__main__":

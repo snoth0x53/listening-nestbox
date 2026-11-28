@@ -49,7 +49,7 @@ TMPDIR=~/tmp ~/nestbox/venv/bin/pip install --no-cache-dir ultralytics opencv-py
 <p>Two things got better that were not expected. The new model finds a bird seen from behind, a wing from above, even a few tail feathers at the bottom edge, all of which the old one missed completely. And it does so without the extra look at the top strip of the picture, which the old setup needed, so a check now takes 1.1 instead of 1.5 seconds on the Pi.</p>
 <div class="note warn"><strong>The catch:</strong> this model has only ever seen an empty box. Once there is nest material in it, the scene changes completely and it will have to be trained again. That is the price of a model that fits one box so well.</div>
 <h2 id="posts">The reports</h2>
-<p>When a visit ends, the box draws one of the good pictures from that visit at random, the copy without the green frame, and publishes it with a short caption. Good means a score of 0.79 or more; on a weak visit it means close to the best picture instead, so the best one is always among the candidates. Pictures that show only a head and a beak in the entrance hole are left out, unless the visit has nothing else. The captions are picked at random from a handful of templates, in the same deadpan register as the <a href="results.html">field guide</a>. Date, time and duration are filled in. Nothing else about the visit leaves the Pi, and the pictures carry no metadata at all.</p>
+<p>When a visit ends, the box draws one of the good pictures from that visit at random, the copy without the green frame, and publishes it with a short caption. Good means a score of 0.79 or more; on a weak visit it means close to the best picture instead, so the best one is always among the candidates. Pictures that show only a head and a beak in the entrance hole are left out whenever the visit has anything else. If it has nothing else, the best of them goes out, with a caption written for a visitor who never came in. The captions are picked at random from a handful of templates, in the same deadpan register as the <a href="results.html">field guide</a>. Date, time and duration are filled in. Nothing else about the visit leaves the Pi, and the pictures carry no metadata at all.</p>
 <p>It posts at most once per visit, with a ten minute gap, and only when the model actually saw a bird. A false alarm never becomes a post.</p>
 <p><strong>Rebuilding this without the posting part takes one line.</strong> In the settings block at the top of the script, in the section marked <em>Mastodon</em>, set <code>MASTODON = False</code>. Nothing else needs changing: the box keeps watching, keeps telling Home Assistant and keeps its pictures to itself.</p>
 <div class="note warn"><strong>Think before switching it on.</strong> Once it posts, the pictures are public. If you open the box while the service is running, your hand or your face may well end up in one. Switch the posting off, or stop the service altogether, before you touch the box.</div>
@@ -124,8 +124,11 @@ MASTODON_PICK_FROM = 0.79  # pictures with at least this model value may be post
 MASTODON_PICK_RANGE = 0.15  # weak visits: this far below the best picture instead
 MASTODON_TOP_EDGE = 5     # frames starting this close to the top edge (pixels) mostly show
                           # a beak in the entrance hole: only post them if there is nothing else
+MASTODON_HEAD_ONLY = True  # a visit with nothing but such pictures: True = post the best one, False = no report
 MASTODON_ALT = (&quot;Black-and-white infrared photograph taken inside a wooden nest box, &quot;
                 &quot;looking down from the roof. A bird is visible in the box.&quot;)
+MASTODON_ALT_HEAD = (&quot;Black-and-white infrared photograph taken inside a wooden nest box, &quot;
+                     &quot;looking down from the roof. A bird&#x27;s head and beak show in the entrance hole at the top.&quot;)
 # {date}, {time} and {duration} are filled in.
 # One template of each kind is shown here; the running version has a handful per
 # list, so the reports do not repeat themselves. Write your own.
@@ -137,6 +140,9 @@ MASTODON_TEXTS_SHORT = [  # visits under 10 seconds
 ]
 MASTODON_TEXTS_LONG = [   # visits over 2 minutes
     &quot;Incident report, {date}. Extended stay at {time}, {duration}. No lease has been signed.&quot;,
+]
+MASTODON_TEXTS_HEAD = [   # visits that only showed a head in the entrance hole
+    &quot;Incident report, {date}. Preliminary inspection at {time}: beak only, {duration}. A full visit has not been scheduled.&quot;,
 ]
 MASTODON_TEXTS_RARE = [   # turn up now and then, see MASTODON_RARE_SHARE
     &quot;Incident report, {date}. Entry recorded at {time}. The device remained {duration} and did not identify its operator.&quot;,
@@ -203,9 +209,15 @@ def duration_text(sec):
     return &quot; &quot;.join(parts) or &quot;0 seconds&quot;
 
 
-def post_text(start, duration_sec):
-    &quot;&quot;&quot;Builds the caption from a random template.&quot;&quot;&quot;
-    if MASTODON_TEXTS_RARE and random.random() &lt; MASTODON_RARE_SHARE:
+def post_text(start, duration_sec, head_only=False):
+    &quot;&quot;&quot;Builds the caption from a random template.
+
+    A visit that only showed a head always gets a template from
+    MASTODON_TEXTS_HEAD, so that caption and picture match.
+    &quot;&quot;&quot;
+    if head_only and MASTODON_TEXTS_HEAD:
+        templates = MASTODON_TEXTS_HEAD
+    elif MASTODON_TEXTS_RARE and random.random() &lt; MASTODON_RARE_SHARE:
         templates = MASTODON_TEXTS_RARE
     elif duration_sec &lt; 10:
         templates = MASTODON_TEXTS_SHORT or MASTODON_TEXTS
@@ -225,14 +237,14 @@ last_post = 0.0
 post_lock = threading.Lock()
 
 
-def mastodon_send(picture, text, visibility=None):
+def mastodon_send(picture, text, visibility=None, alt=None):
     &quot;&quot;&quot;Uploads the picture and publishes the post. Returns (ok, message).&quot;&quot;&quot;
     head = {&quot;Authorization&quot;: f&quot;Bearer {MASTODON_TOKEN}&quot;, &quot;Accept&quot;: &quot;application/json&quot;}
     try:
         with open(picture, &quot;rb&quot;) as f:
             answer = requests.post(f&quot;{MASTODON_SERVER}/api/v2/media&quot;, headers=head,
                                    files={&quot;file&quot;: (os.path.basename(picture), f, &quot;image/jpeg&quot;)},
-                                   data={&quot;description&quot;: MASTODON_ALT}, timeout=60)
+                                   data={&quot;description&quot;: alt or MASTODON_ALT}, timeout=60)
         if answer.status_code not in (200, 202):
             return False, f&quot;picture rejected ({answer.status_code})&quot;
         media = answer.json().get(&quot;id&quot;)
@@ -256,7 +268,7 @@ def mastodon_send(picture, text, visibility=None):
         return False, f&quot;{type(e).__name__}: {e}&quot;
 
 
-def mastodon_post(picture, start, duration_sec):
+def mastodon_post(picture, start, duration_sec, head_only=False):
     &quot;&quot;&quot;Checks the conditions and sends in a thread of its own.&quot;&quot;&quot;
     global last_post
     if not MASTODON:
@@ -272,10 +284,11 @@ def mastodon_post(picture, start, duration_sec):
             log(&quot;Mastodon: too soon after the last post, nothing posted&quot;)
             return
         last_post = time.time()
-    text = post_text(start, duration_sec)
+    text = post_text(start, duration_sec, head_only)
+    alt = MASTODON_ALT_HEAD if head_only else MASTODON_ALT
 
     def work():
-        ok, message = mastodon_send(picture, text)
+        ok, message = mastodon_send(picture, text, alt=alt)
         log((&quot;Mastodon: published &quot; if ok else &quot;Mastodon: &quot;) + str(message))
 
     threading.Thread(target=work, daemon=True).start()
@@ -342,16 +355,18 @@ class Visit:
         and the posts all looked alike.
 
         Pictures whose frame touches the top edge mostly show just a head and a
-        beak in the entrance hole. They are only used when the visit has
-        nothing else.
+        beak in the entrance hole. If the visit has any other picture, they are
+        never used. If it has nothing else, the best of them is posted, without
+        drawing lots (MASTODON_HEAD_ONLY = True), or none at all (False).
         &quot;&quot;&quot;
         if not self.pictures:
             return None
         inside = [p for p in self.pictures if not p[2]]
-        pool = inside or self.pictures
-        best = max(p[1] for p in pool)
+        if not inside:
+            return max(self.pictures, key=lambda p: p[1])[0] if MASTODON_HEAD_ONLY else None
+        best = max(p[1] for p in inside)
         limit = min(MASTODON_PICK_FROM, best - MASTODON_PICK_RANGE)
-        return random.choice([p for p in pool if p[1] &gt;= limit])[0]
+        return random.choice([p for p in inside if p[1] &gt;= limit])[0]
 
     def empty(self, now):
         &quot;&quot;&quot;Returns the extra text for &quot;empty&quot; once it is time, otherwise None.&quot;&quot;&quot;
@@ -362,6 +377,7 @@ class Visit:
                 &quot;start&quot;: datetime.fromtimestamp(self.start),
                 &quot;duration&quot;: duration,
                 &quot;picture&quot;: self.picture_for_post(),
+                &quot;head_only&quot;: bool(self.pictures) and all(p[2] for p in self.pictures),
             }
             self.occupied = False
             self.hits = []
@@ -515,7 +531,7 @@ def main():
                 save_snap(frame, &quot;empty&quot;)   # the box without a bird as it looks now, for training
             done = visit.last_visit
             if done:
-                mastodon_post(done[&quot;picture&quot;], done[&quot;start&quot;], done[&quot;duration&quot;])
+                mastodon_post(done[&quot;picture&quot;], done[&quot;start&quot;], done[&quot;duration&quot;], done[&quot;head_only&quot;])
 
 
 if __name__ == &quot;__main__&quot;:
@@ -570,7 +586,7 @@ journalctl -u nestbox-watch -b --no-pager | tail -n 20</code></pre>
 <p>Reading the script again with winter in mind turned up three gaps. A tit roosting in the box overnight would have produced 720 pictures an hour and pushed every older one out of the folder, the training pictures included; a bird that sits still is now saved every five minutes instead. A bird the model lost for 90 seconds was reported gone and, without motion, never looked for again; the model now looks once a minute regardless. And a stream that hung without breaking left the script waiting forever; it now exits after 30 seconds without a frame and systemd starts it again.</p>
 <p>The fourth change is for spring. Pictures of the empty box only existed when something moved, and those are exactly the ones the next round of training needs once there is nest material inside. The box now saves one after every visit.</p>
 <h3>28 November: no more beaks</h3>
-<p>The model got so good at spotting a beak in the entrance hole, with scores up to 0.98, that four of the first ten reports showed little more than that. A frame that touches the top edge of the picture now marks such a view, and those pictures are only posted when a visit has nothing better.</p>
+<p>The model got so good at spotting a beak in the entrance hole, with scores up to 0.98, that four of the first ten reports showed little more than that. A frame that touches the top edge of the picture now marks such a view. A visit with a bird inside the box always reports that bird. A visit that was only a look through the hole reports its best look, with a caption of its own, so that the words match the beak in the picture. The list of captions grew from 16 to 34 at the same time.</p>
 <h3>What is still open</h3>
 <p>The new model has only ever seen an empty box in autumn and winter, lit by infrared. Nest material, daylight through the entrance hole in spring, and chicks are all scenes it does not know. It will need more pictures then, and the box now saves every picture a second time without the green frame, so the next round has clean material to work with.</p>
 <p>There is also a new risk that did not exist before. The model used to be a second opinion; now everything rests on it. If it ever mistakes something for a bird, the box says occupied straight away, and a picture of it is published. In testing that never happened, but the night-time shadows were only represented by 13 pictures. If it starts happening, the threshold goes up.</p>

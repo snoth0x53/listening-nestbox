@@ -124,6 +124,8 @@ MASTODON_PICK_FROM = 0.79  # pictures with at least this model value may be post
 MASTODON_PICK_RANGE = 0.15  # weak visits: this far below the best picture instead
 MASTODON_TOP_EDGE = 5     # frames starting this close to the top edge (pixels) mostly show
                           # a beak in the entrance hole: only post them if there is nothing else
+MASTODON_NEEDS_MOTION = True  # only post if the visit had motion at least once
+                              # (an insect sitting still on the wall causes none)
 MASTODON_HEAD_ONLY = True  # a visit with nothing but such pictures: True = post the best one, False = no report
 MASTODON_ALT = (&quot;Black-and-white infrared photograph taken inside a wooden nest box, &quot;
                 &quot;looking down from the roof. A bird is visible in the box.&quot;)
@@ -306,6 +308,7 @@ class Visit:
         self.birds = 0          # number of model hits since it started
         self.start = 0.0
         self.held = False       # &quot;occupied&quot; was held back and already logged
+        self.moved = False      # was there any motion during this visit?
         self.pictures = []      # saved bird pictures of this visit as (path, value, at top edge)
         self.last_visit = None  # details for the Mastodon post
 
@@ -321,6 +324,9 @@ class Visit:
         if not self.occupied and not self.hits:
             self.best, self.birds, self.start, self.held = 0.0, 0, now, False
             self.pictures = []
+            self.moved = False
+        if motion:
+            self.moved = True
         self.best = max(self.best, best)
         if n_birds:
             self.birds += 1
@@ -378,6 +384,7 @@ class Visit:
                 &quot;duration&quot;: duration,
                 &quot;picture&quot;: self.picture_for_post(),
                 &quot;head_only&quot;: bool(self.pictures) and all(p[2] for p in self.pictures),
+                &quot;moved&quot;: self.moved,
             }
             self.occupied = False
             self.hits = []
@@ -476,6 +483,8 @@ def main():
         now = time.time()
         if motion:
             last_motion = now
+            if visit.occupied:
+                visit.moved = True
         if motion and now - last_motion_msg &gt; MOTION_NOTIFY_EVERY:
             last_motion_msg = now
             notify(&quot;motion&quot;)
@@ -530,7 +539,12 @@ def main():
             if EMPTY_PICTURE:
                 save_snap(frame, &quot;empty&quot;)   # the box without a bird as it looks now, for training
             done = visit.last_visit
-            if done:
+            if done and MASTODON_NEEDS_MOTION and not done[&quot;moved&quot;]:
+                # A bug once sat in the entrance hole for ten minutes and the model
+                # took it for a bird. It never moved enough to count as motion.
+                if MASTODON and MASTODON_TOKEN:
+                    log(&quot;Mastodon: no motion during the visit, nothing posted (probably an insect)&quot;)
+            elif done:
                 mastodon_post(done[&quot;picture&quot;], done[&quot;start&quot;], done[&quot;duration&quot;], done[&quot;head_only&quot;])
 
 
@@ -587,6 +601,9 @@ journalctl -u nestbox-watch -b --no-pager | tail -n 20</code></pre>
 <p>The fourth change is for spring. Pictures of the empty box only existed when something moved, and those are exactly the ones the next round of training needs once there is nest material inside. The box now saves one after every visit.</p>
 <h3>28 November: no more beaks</h3>
 <p>The model got so good at spotting a beak in the entrance hole, with scores up to 0.98, that four of the first ten reports showed little more than that. A frame that touches the top edge of the picture now marks such a view. A visit with a bird inside the box always reports that bird. A visit that was only a look through the hole reports its best look, with a caption of its own, so that the words match the beak in the picture. The list of captions grew from 16 to 34 at the same time.</p>
+<h3>4 December: the bird that was a bug</h3>
+<p>On 3 December the box reported two visits that never happened. A bug, probably a western conifer seed bug looking for a place to spend the winter, sat in the entrance hole for almost ten minutes and later on the side wall. The model had never seen an insect this close and this sharp, and scored it as high as 0.90. Both pictures went out as incident reports.</p>
+<p>The idle look found it, because it checks once a minute whether something sits still. And sitting still was the giveaway: every real visit so far, even a short look through the hole, caused motion at least once, and the bug never did. A visit without any motion now gets no report. The real fix is training: the bug pictures go into the next round as examples of what is not a bird.</p>
 <h3>What is still open</h3>
 <p>The new model has only ever seen an empty box in autumn and winter, lit by infrared. Nest material, daylight through the entrance hole in spring, and chicks are all scenes it does not know. It will need more pictures then, and the box now saves every picture a second time without the green frame, so the next round has clean material to work with.</p>
 <p>There is also a new risk that did not exist before. The model used to be a second opinion; now everything rests on it. If it ever mistakes something for a bird, the box says occupied straight away, and a picture of it is published. In testing that never happened, but the night-time shadows were only represented by 13 pictures. If it starts happening, the threshold goes up.</p>

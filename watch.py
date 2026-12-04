@@ -67,6 +67,8 @@ MASTODON_PICK_FROM = 0.79  # pictures with at least this model value may be post
 MASTODON_PICK_RANGE = 0.15  # weak visits: this far below the best picture instead
 MASTODON_TOP_EDGE = 5     # frames starting this close to the top edge (pixels) mostly show
                           # a beak in the entrance hole: only post them if there is nothing else
+MASTODON_NEEDS_MOTION = True  # only post if the visit had motion at least once
+                              # (an insect sitting still on the wall causes none)
 MASTODON_HEAD_ONLY = True  # a visit with nothing but such pictures: True = post the best one, False = no report
 MASTODON_ALT = ("Black-and-white infrared photograph taken inside a wooden nest box, "
                 "looking down from the roof. A bird is visible in the box.")
@@ -249,6 +251,7 @@ class Visit:
         self.birds = 0          # number of model hits since it started
         self.start = 0.0
         self.held = False       # "occupied" was held back and already logged
+        self.moved = False      # was there any motion during this visit?
         self.pictures = []      # saved bird pictures of this visit as (path, value, at top edge)
         self.last_visit = None  # details for the Mastodon post
 
@@ -264,6 +267,9 @@ class Visit:
         if not self.occupied and not self.hits:
             self.best, self.birds, self.start, self.held = 0.0, 0, now, False
             self.pictures = []
+            self.moved = False
+        if motion:
+            self.moved = True
         self.best = max(self.best, best)
         if n_birds:
             self.birds += 1
@@ -321,6 +327,7 @@ class Visit:
                 "duration": duration,
                 "picture": self.picture_for_post(),
                 "head_only": bool(self.pictures) and all(p[2] for p in self.pictures),
+                "moved": self.moved,
             }
             self.occupied = False
             self.hits = []
@@ -419,6 +426,8 @@ def main():
         now = time.time()
         if motion:
             last_motion = now
+            if visit.occupied:
+                visit.moved = True
         if motion and now - last_motion_msg > MOTION_NOTIFY_EVERY:
             last_motion_msg = now
             notify("motion")
@@ -473,7 +482,12 @@ def main():
             if EMPTY_PICTURE:
                 save_snap(frame, "empty")   # the box without a bird as it looks now, for training
             done = visit.last_visit
-            if done:
+            if done and MASTODON_NEEDS_MOTION and not done["moved"]:
+                # A bug once sat in the entrance hole for ten minutes and the model
+                # took it for a bird. It never moved enough to count as motion.
+                if MASTODON and MASTODON_TOKEN:
+                    log("Mastodon: no motion during the visit, nothing posted (probably an insect)")
+            elif done:
                 mastodon_post(done["picture"], done["start"], done["duration"], done["head_only"])
 
 

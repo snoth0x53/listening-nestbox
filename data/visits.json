@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-28",
+ "updated": "2026-12-07",
  "events": [
   {
    "date": "2026-10-12",
@@ -234,6 +234,48 @@
    "time": "14:18",
    "kind": "visit",
    "note": "A short look."
+  },
+  {
+   "date": "2026-11-28",
+   "time": "13:31",
+   "kind": "visit",
+   "note": "A short look. Head and beak at the entrance, model score 0.95."
+  },
+  {
+   "date": "2026-12-03",
+   "time": "10:48",
+   "kind": "visit",
+   "note": "A blue tit came in for almost a minute and looked straight up at the lens. Model scores up to 0.91."
+  },
+  {
+   "date": "2026-12-03",
+   "time": "13:19",
+   "kind": "alarm",
+   "note": "False alarm: a bug sat in the entrance hole for almost ten minutes. The model scored it up to 0.90."
+  },
+  {
+   "date": "2026-12-03",
+   "time": "14:32",
+   "kind": "alarm",
+   "note": "False alarm: the same bug, now on the side wall."
+  },
+  {
+   "date": "2026-12-05",
+   "time": "10:24",
+   "kind": "visit",
+   "note": "A short look. Head and beak at the entrance, model score 0.91."
+  },
+  {
+   "date": "2026-12-07",
+   "time": "12:05",
+   "kind": "alarm",
+   "note": "Motion alert only: a bird sat outside the entrance and its shadow fell into the box. The model saw no bird, so the box was not reported as occupied. The same again at 12:32."
+  },
+  {
+   "date": "2026-12-07",
+   "time": "14:25",
+   "kind": "alarm",
+   "note": "False alarm: a bug on the side wall. It never moved, so no report went out."
   }
  ]
 }

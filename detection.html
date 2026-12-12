@@ -17,7 +17,7 @@
 <h2>How it decides</h2>
 <ol>
 <li><strong>Motion.</strong> The picture is shrunk and blurred, compared to a slowly moving background, and counts as "motion" when about 1&nbsp;% of the pixels change noticeably.</li>
-<li><strong>Bird check.</strong> While there is motion, a small YOLO model looks at the whole picture about once a second, at 1280 pixels. Since 11 November this is a model trained on pictures from this box (see <a href="#own-model">A model trained on the residents</a>); before that it was a general-purpose model. Anything scoring 0.30 or more counts as a bird. Frames smaller than 40 pixels are ignored (see <a href="#changes">What changed</a>). A bird that sits still causes no motion, so once a minute the model looks at the picture anyway.</li>
+<li><strong>Bird check.</strong> While there is motion, a small YOLO model looks at the whole picture about once a second, at 1280 pixels. Since 11 November this is a model trained on pictures from this box, trained again on 8 December with a second class for insects (see <a href="#own-model">A model trained on the residents</a>); before that it was a general-purpose model. Anything scoring 0.30 or more counts as a bird. Frames smaller than 40 pixels are ignored (see <a href="#changes">What changed</a>). A bird that sits still causes no motion, so once a minute the model looks at the picture anyway.</li>
 <li><strong>Messages.</strong> <code>motion</code> at most once per minute. <code>occupied</code> after three hits within 20 seconds, and only if at least one of them came from the model. <code>empty</code> after 90 seconds without a hit.</li>
 <li><strong>Pictures.</strong> At most one picture every 3 seconds is saved, labelled <code>bird</code> or <code>nobird</code>, the last 1500 are kept. A second copy without the green frame goes into a separate folder, for the next round of training. After every visit one picture of the empty box is saved as <code>empty</code>. When a visit runs longer than two minutes and the bird sits still, the rate drops to one picture every five minutes.</li>
 <li><strong>Post.</strong> When the box turns empty, one of the good pictures of that visit is published as an incident report (see <a href="#posts">The reports</a>).</li>
@@ -47,7 +47,7 @@ TMPDIR=~/tmp ~/nestbox/venv/bin/pip install --no-cache-dir ultralytics opencv-py
 </table>
 <p>On the held-back pictures the weakest real bird scored 0.45 and the strongest empty picture 0.03, with nothing in between. Hence the threshold of 0.30, with room on both sides. The pictures of insect shadows at night, the ones that caused the false alarms in October, all stayed at 0.03 or below.</p>
 <p>Two things got better that were not expected. The new model finds a bird seen from behind, a wing from above, even a few tail feathers at the bottom edge, all of which the old one missed completely. And it does so without the extra look at the top strip of the picture, which the old setup needed, so a check now takes 1.1 instead of 1.5 seconds on the Pi.</p>
-<div class="note warn"><strong>The catch:</strong> this model has only ever seen an empty box. Once there is nest material in it, the scene changes completely and it will have to be trained again. That is the price of a model that fits one box so well.</div>
+<div class="note warn"><strong>The catch:</strong> this model has only ever seen an empty box. On 8 December it was trained a second time, with more pictures and a class of its own for insects, see <a href="#changes">What changed</a>. Once there is nest material in the box, the scene changes completely and it will have to be trained again. That is the price of a model that fits one box so well.</div>
 <h2 id="posts">The reports</h2>
 <p>When a visit ends, the box draws one of the good pictures from that visit at random, the copy without the green frame, and publishes it with a short caption. Good means a score of 0.79 or more; on a weak visit it means close to the best picture instead, so the best one is always among the candidates. Pictures that show only a head and a beak in the entrance hole are left out whenever the visit has anything else. If it has nothing else, the best of them goes out, with a caption written for a visitor who never came in. The captions are picked at random from a handful of templates, in the same deadpan register as the <a href="results.html">field guide</a>. Date, time and duration are filled in. Nothing else about the visit leaves the Pi, and the pictures carry no metadata at all.</p>
 <p>It posts at most once per visit, with a ten minute gap, and only when the model actually saw a bird. A false alarm never becomes a post.</p>
@@ -104,8 +104,9 @@ MAX_SNAPS = 1500
 # Second copy without the green frame, for the next round of training. None = off.
 SNAP_RAW_DIR = Path.home() / &quot;nestbox&quot; / &quot;snaps_raw&quot;
 MAX_SNAPS_RAW = 1500
-# Own model, trained on pictures from this box. Falling back to the general model
-# means setting MODEL_PATH to &quot;yolov8n.pt&quot; and BIRD_CLASS to 14.
+# Own model, trained on pictures from this box. Since 8 December it knows two classes,
+# 0 = &quot;bird&quot; and 1 = &quot;insect&quot;; only &quot;bird&quot; is used. Falling back to the general
+# model means setting MODEL_PATH to &quot;yolov8n.pt&quot; and BIRD_CLASS to 14.
 MODEL_PATH = str(Path.home() / &quot;nestbox&quot; / &quot;nestbox-model.pt&quot;)
 BIRD_CLASS = 0            # own model: class 0 = &quot;bird&quot; (general COCO model: 14)
 
@@ -604,9 +605,21 @@ journalctl -u nestbox-watch -b --no-pager | tail -n 20</code></pre>
 <h3>4 December: the bird that was a bug</h3>
 <p>On 3 December the box reported two visits that never happened. A bug, probably a western conifer seed bug looking for a place to spend the winter, sat in the entrance hole for almost ten minutes and later on the side wall. The model had never seen an insect this close and this sharp, and scored it as high as 0.90. Both pictures went out as incident reports.</p>
 <p>The idle look found it, because it checks once a minute whether something sits still. And sitting still was the giveaway: every real visit so far, even a short look through the hole, caused motion at least once, and the bug never did. A visit without any motion now gets no report. The real fix is training: the bug pictures go into the next round as examples of what is not a bird.</p>
+<h3>8 December: a name for the bug</h3>
+<p>The bug did not leave. It spends the winter in the box and walks across the walls, often early in the morning, and the model kept taking it for a bird. The motion rule kept it off Mastodon, but the dashboard tile still came on.</p>
+<p>So the model was trained a second time, now with two classes: bird and insect. 220 new pictures went in, 357 in all, again split by visit. The bug appears on five occasions, and three of them were held back for the test, so the result shows whether the model learned the bug or only remembered the pictures. Training took almost three hours on the laptop.</p>
+<table>
+<tr><th>At the threshold of 0.30</th><th>Model of 11 November</th><th>Model of 8 December</th></tr>
+<tr><td>Birds found</td><td>65 of 67</td><td>67 of 67</td></tr>
+<tr><td>Bug taken for a bird</td><td>5 of 13</td><td>4 of 13</td></tr>
+<tr><td>Empty box taken for a bird</td><td>0 of 34</td><td>0 of 34</td></tr>
+</table>
+<p>The birds the old model missed were the hard ones: a head in the entrance hole at 0.00, a bird half out of the picture at 0.16. The new model gives them 0.49 and 0.67. The bug result is mixed. On the side wall, where it sat on 3 December, its score fell from 0.77 to 0.05. At the very bottom edge of the picture, with only legs and half a body in view, it still reached 0.54. In the first three days with the new model the box reported no visit that was not one, and on 11 December a blue tit came in for almost a minute and scored between 0.82 and 0.94 the whole time.</p>
+<p>The script hardly changed: it asks the model for birds only, so the insect class simply keeps the bug out of the bird class. A check still takes 1.1 seconds on the Pi.</p>
 <h3>What is still open</h3>
 <p>The new model has only ever seen an empty box in autumn and winter, lit by infrared. Nest material, daylight through the entrance hole in spring, and chicks are all scenes it does not know. It will need more pictures then, and the box now saves every picture a second time without the green frame, so the next round has clean material to work with.</p>
-<p>There is also a new risk that did not exist before. The model used to be a second opinion; now everything rests on it. If it ever mistakes something for a bird, the box says occupied straight away, and a picture of it is published. In testing that never happened, but the night-time shadows were only represented by 13 pictures. If it starts happening, the threshold goes up.</p>
+<p>The model used to be a second opinion; now most of the decision rests on it. The bug showed what that means: something the model has never seen can score like a bird. Two things limit the damage. A report needs motion, so a still insect is never published, and "occupied" needs three hits within 20 seconds, so a single odd score does nothing. That was put to the test on 9 December, when the sunlit entrance hole twice scored 0.30 to 0.37 for a moment and nothing followed.</p>
+<p>Two weak spots are known. The bug at the very bottom edge of the picture still reaches 0.54, and a bright entrance hole at noon can look like a head. Both go into the next round of training in January, as examples of what is not a bird.</p>
 <div class="pager"><a href="sound.html">&larr; Bird sounds</a><a href="homeassistant.html">Home Assistant &rarr;</a></div>
 </div></main>
 <footer class="site"><div class="wrap">A hobby project, documented for anyone who wants to build something similar. No tracking, no cookies, no external scripts or fonts. Contact: <a href="mailto:birdsarentreal@mailbox.org">birdsarentreal@mailbox.org</a><br>The box files its own reports: <a rel="me" href="https://mastodon.social/@Nest_Box_incident_Desk">@Nest_Box_incident_Desk@mastodon.social</a><br>Code: MIT licence. Texts and photos &copy; 2026 snoth0x53, all rights reserved. Building it yourself is welcome.<br><a href="404.html" class="egg">Birds aren't real.</a> This box is just checking.</div></footer>

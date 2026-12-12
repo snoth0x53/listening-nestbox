@@ -47,8 +47,9 @@ MAX_SNAPS = 1500
 # Second copy without the green frame, for the next round of training. None = off.
 SNAP_RAW_DIR = Path.home() / "nestbox" / "snaps_raw"
 MAX_SNAPS_RAW = 1500
-# Own model, trained on pictures from this box. Falling back to the general model
-# means setting MODEL_PATH to "yolov8n.pt" and BIRD_CLASS to 14.
+# Own model, trained on pictures from this box. Since 8 December it knows two classes,
+# 0 = "bird" and 1 = "insect"; only "bird" is used. Falling back to the general
+# model means setting MODEL_PATH to "yolov8n.pt" and BIRD_CLASS to 14.
 MODEL_PATH = str(Path.home() / "nestbox" / "nestbox-model.pt")
 BIRD_CLASS = 0            # own model: class 0 = "bird" (general COCO model: 14)
 

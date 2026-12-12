@@ -29,6 +29,7 @@
 <pre><code>curl -s -o /dev/null -w "%{http_code}\n" -X POST -H "Content-Type: application/json" \
   -d '{"state":"motion"}' http://&lt;home-assistant&gt;:8123/api/webhook/&lt;secret-id&gt;</code></pre>
 <p>Expected: <code>200</code>. The automation's <strong>Traces</strong> show what arrived.</p>
+<div class="note warn"><strong>200 is not proof:</strong> Home Assistant answers every webhook call with <code>200</code>, even when no automation is listening, for example while it restarts. That way nobody can guess a valid ID by trying. The only proof is a run in the Traces. On 11 December a visit fell exactly into a scheduled restart at 11:00: the script got its <code>200</code>, the automation was not loaded yet, and the push never came. If you restart Home Assistant on a schedule, do it at night.</div>
 <h2>3. The dashboard tile</h2>
 <p>A tile card for <code>input_boolean.bird_present</code>, name "Bird present", bird icon, with a <strong>visibility</strong> condition "state is on". The tile appears only while somebody is in the box.</p>
 <figure><img src="img/dashboard-tile.png" alt="Dashboard tile showing a bird present" loading="lazy" style="max-height:560px;width:auto;max-width:100%;margin:0 auto;display:block"><figcaption>The tile on the dashboard while the box is occupied. The tile is named "Vogel anwesend" (German for "bird present") in my setup.</figcaption></figure>

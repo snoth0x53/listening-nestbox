@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-07",
+ "updated": "2026-12-12",
  "events": [
   {
    "date": "2026-10-12",
@@ -269,13 +269,43 @@
    "date": "2026-12-07",
    "time": "12:05",
    "kind": "alarm",
-   "note": "Motion alert only: a bird sat outside the entrance and its shadow fell into the box. The model saw no bird, so the box was not reported as occupied. The same again at 12:32."
+   "note": "Motion alert only: something in the sunlit entrance hole threw a large shadow onto the inside wall, most likely the bug. The model saw no bird, so the box was not reported as occupied. The same again at 12:32."
   },
   {
    "date": "2026-12-07",
    "time": "14:25",
    "kind": "alarm",
    "note": "False alarm: a bug on the side wall. It never moved, so no report went out."
+  },
+  {
+   "date": "2026-12-08",
+   "time": "06:35",
+   "kind": "alarm",
+   "note": "False alarm: the bug again, in the top right corner. It never moved, so no report went out."
+  },
+  {
+   "date": "2026-12-08",
+   "time": "06:53",
+   "kind": "alarm",
+   "note": "False alarm: the bug once more, now at the bottom of the side wall."
+  },
+  {
+   "date": "2026-12-08",
+   "time": "10:51",
+   "kind": "alarm",
+   "note": "Motion alert only, nothing in the box. Probably a cloud, or something passing the entrance hole."
+  },
+  {
+   "date": "2026-12-08",
+   "time": "15:37",
+   "kind": "alarm",
+   "note": "Motion alert only, at dusk, nothing in the box."
+  },
+  {
+   "date": "2026-12-11",
+   "time": "11:00",
+   "kind": "visit",
+   "note": "A blue tit came all the way in and spent almost a minute on the floor, turning around and looking about, then climbed up to the entrance and left. Model scores 0.82 to 0.94."
   }
  ]
 }

@@ -8,7 +8,7 @@ A camera and a microphone in an ordinary tit nest box, a Raspberry Pi 5 that wat
 
 - **Sees** into the box with an infrared-sensitive camera (Camera Module 3 Wide NoIR) and a small 850 nm IR light.
 - **Listens** outside with a USB microphone and names the birds that sing nearby ([BirdNET-Pi](https://github.com/Nachtzuster/BirdNET-Pi)).
-- **Notices** movement in the box, checks it with a small object-detection model (YOLOv8n, since November retrained on pictures from this box) and tells Home Assistant.
+- **Notices** movement in the box, checks it with a small object-detection model (YOLOv8n, trained on pictures from this box since November, with a second class for insects since December) and tells Home Assistant.
 - **Tells me** with a push message, a "bird present" tile on the dashboard and a live picture on iPhone and Apple TV.
 - **Files a report** after each visit on Mastodon ([@Nest_Box_incident_Desk](https://mastodon.social/@Nest_Box_incident_Desk)). Optional: `MASTODON = False` in `watch.py` and nothing is published.
 
@@ -19,6 +19,8 @@ A camera and a microphone in an ordinary tit nest box, a Raspberry Pi 5 that wat
 | `index.html` and the other `.html` files | The project page: overview, hardware, live stream, bird sounds, detection, Home Assistant, results |
 | `watch.py` | The motion and bird-detection script that runs on the Pi |
 | `style.css`, `img/` | Styling and photos of the page |
+| `data/visits.json` | The visit diary as data, used for the charts on the visits page |
+| `audio/` | Sound samples for the bird sounds page |
 
 The page is plain HTML and CSS: no build step, no tracking, no cookies, no external scripts or fonts. To look at it locally:
 

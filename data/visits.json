@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-12",
+ "updated": "2026-12-20",
  "events": [
   {
    "date": "2026-10-12",
@@ -306,6 +306,48 @@
    "time": "11:00",
    "kind": "visit",
    "note": "A blue tit came all the way in and spent almost a minute on the floor, turning around and looking about, then climbed up to the entrance and left. Model scores 0.82 to 0.94."
+  },
+  {
+   "date": "2026-12-12",
+   "time": "12:23",
+   "kind": "visit",
+   "note": "A blue tit again, just under a minute inside. Model scores up to 0.93."
+  },
+  {
+   "date": "2026-12-17",
+   "time": "13:39",
+   "kind": "visit",
+   "note": "A great tit stayed two and a half minutes, the longest visit this month, with 26 model hits up to 0.97. It pecked at the back left corner of the floor, and a few new marks appeared there."
+  },
+  {
+   "date": "2026-12-18",
+   "time": "09:31",
+   "kind": "visit",
+   "note": "A short look. Head and beak at the entrance, one model hit (0.96). Too short to count the box as occupied."
+  },
+  {
+   "date": "2026-12-19",
+   "time": "11:20",
+   "kind": "visit",
+   "note": "A blue tit, about 50 seconds. First head and beak at the entrance, then down to the floor, where it stood under the hole looking up, and out again. Model scores up to 0.93."
+  },
+  {
+   "date": "2026-12-20",
+   "time": "10:12",
+   "kind": "visit",
+   "note": "A short look. Head and beak at the entrance, two model hits within a second."
+  },
+  {
+   "date": "2026-12-20",
+   "time": "11:05",
+   "kind": "visit",
+   "note": "Head and beak at the entrance again and again for about a minute. Six model hits up to 0.92, but never three within 20 seconds, so the box was not reported as occupied."
+  },
+  {
+   "date": "2026-12-20",
+   "time": "11:57",
+   "kind": "visit",
+   "note": "One more short look at the entrance, one model hit (0.87)."
   }
  ]
 }

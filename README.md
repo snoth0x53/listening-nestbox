@@ -1,6 +1,6 @@
 # The Listening Nest Box
 
-A camera and a microphone in an ordinary tit nest box, a Raspberry Pi 5 that watches both, and a phone that buzzes when somebody moves in. Everything runs at home. The only thing that leaves the house is one picture per visit, published by the box itself, and that can be switched off in a single line.
+A camera and a microphone in an ordinary tit nest box, a Raspberry Pi 5 that watches both, and a phone that buzzes when somebody moves in. Everything runs at home. Apart from a weather request with a rough location, the only thing that leaves the house is one picture per visit, published by the box itself, and that can be switched off in a single line.
 
 **Read the project page:** https://snoth0x53.github.io/listening-nestbox/
 

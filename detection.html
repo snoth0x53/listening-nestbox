@@ -49,22 +49,24 @@ TMPDIR=~/tmp ~/nestbox/venv/bin/pip install --no-cache-dir ultralytics opencv-py
 <p>Two things got better that were not expected. The new model finds a bird seen from behind, a wing from above, even a few tail feathers at the bottom edge, all of which the old one missed completely. And it does so without the extra look at the top strip of the picture, which the old setup needed, so a check now takes 1.1 instead of 1.5 seconds on the Pi.</p>
 <div class="note warn"><strong>The catch:</strong> this model has only ever seen an empty box. On 8 December it was trained a second time, with more pictures and a class of its own for insects, see <a href="#changes">What changed</a>. Once there is nest material in the box, the scene changes completely and it will have to be trained again. That is the price of a model that fits one box so well.</div>
 <h2 id="posts">The reports</h2>
-<p>When a visit ends, the box draws one of the good pictures from that visit at random, the copy without the green frame, and publishes it with a short caption. Good means a score of 0.79 or more; on a weak visit it means close to the best picture instead, so the best one is always among the candidates. Pictures that show only a head and a beak in the entrance hole are left out whenever the visit has anything else. If it has nothing else, the best of them goes out, with a caption written for a visitor who never came in. The captions are picked at random from a handful of templates, in the same deadpan register as the <a href="results.html">field guide</a>. Date, time and duration are filled in. Nothing else about the visit leaves the Pi, and the pictures carry no metadata at all.</p>
+<p>When a visit ends, the box draws one of the good pictures from that visit at random, the copy without the green frame, and publishes it with a short caption. Good means a score of 0.79 or more; on a weak visit it means close to the best picture instead, so the best one is always among the candidates. Pictures that show only a head and a beak in the entrance hole are left out whenever the visit has anything else. If it has nothing else, the best of them goes out, with a caption written for a visitor who never came in. The captions are picked at random from a handful of templates, in the same deadpan register as the <a href="results.html">field guide</a>. Date, time and duration are filled in, and since 21 December the outside temperature. Nothing else about the visit leaves the Pi, and the pictures carry no metadata at all.</p>
 <p>It posts at most once per visit, with a ten minute gap, and only when the model actually saw a bird. A false alarm never becomes a post.</p>
 <p><strong>Rebuilding this without the posting part takes one line.</strong> In the settings block at the top of the script, in the section marked <em>Mastodon</em>, set <code>MASTODON = False</code>. Nothing else needs changing: the box keeps watching, keeps telling Home Assistant and keeps its pictures to itself.</p>
 <div class="note warn"><strong>Think before switching it on.</strong> Once it posts, the pictures are public. If you open the box while the service is running, your hand or your face may well end up in one. Switch the posting off, or stop the service altogether, before you touch the box.</div>
 <h2>The script</h2>
-<p>This is the whole thing, as it runs now. Only the caption templates are shortened to one example each, so the reports keep their element of surprise.</p>
+<p>This is the whole thing, as it runs now. Two things differ: the caption templates are shortened to one example each, so the reports keep their element of surprise, and the outside temperature is switched off, with the coordinates left empty.</p>
 <pre><code>#!/usr/bin/env python3
 &quot;&quot;&quot;Nest box watch: motion -&gt; bird check -&gt; message to Home Assistant -&gt; post.&quot;&quot;&quot;
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 snoth0x53
+import json
 import os
 import random
 import sys
 import threading
 import time
-from datetime import datetime
+import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 os.environ[&quot;OPENCV_FFMPEG_CAPTURE_OPTIONS&quot;] = &quot;rtsp_transport;tcp&quot;
@@ -151,6 +153,19 @@ MASTODON_TEXTS_RARE = [   # turn up now and then, see MASTODON_RARE_SHARE
     &quot;Incident report, {date}. Entry recorded at {time}. The device remained {duration} and did not identify its operator.&quot;,
 ]
 MASTODON_RARE_SHARE = 0.2  # 0.0 = never, 1.0 = always
+
+# Outside temperature for the log and the report, from Bright Sky (open data of the
+# German weather service, no key needed; elsewhere you need another source).
+# Off by default, because the request tells that service roughly where you are.
+# Use a point somewhere in your town, never your own address.
+TEMPERATURE = False       # True = ask for the temperature
+TEMPERATURE_LAT = None    # two decimals are plenty, about 1 km
+TEMPERATURE_LON = None
+TEMPERATURE_URL = &quot;https://api.brightsky.dev/current_weather&quot;
+TEMPERATURE_EVERY = 900   # seconds between two requests
+TEMPERATURE_WAIT = 5      # wait at most this many seconds for the answer
+TEMPERATURE_MAX_AGE = 7200  # ignore readings older than this many seconds
+TEMPERATURE_TEXT = &quot;Outside temperature: {deg} \u00b0C.&quot;
 # ------------------------------
 
 latest = {&quot;frame&quot;: None, &quot;ok&quot;: False, &quot;time&quot;: 0.0}
@@ -183,6 +198,56 @@ def reader():
         latest[&quot;ok&quot;] = False
         log(&quot;Stream lost, reconnecting&quot;)
         time.sleep(2)
+
+
+temperature = {&quot;value&quot;: None, &quot;time&quot;: None}   # last good reading, time in UTC
+temperature_lock = threading.Lock()
+
+
+def fetch_temperature():
+    &quot;&quot;&quot;Asks the weather service once. Returns (degrees, time of reading) or raises.&quot;&quot;&quot;
+    url = f&quot;{TEMPERATURE_URL}?lat={TEMPERATURE_LAT:.2f}&amp;lon={TEMPERATURE_LON:.2f}&quot;
+    request = urllib.request.Request(url, headers={&quot;User-Agent&quot;: &quot;nestbox-watch&quot;})
+    with urllib.request.urlopen(request, timeout=TEMPERATURE_WAIT) as answer:
+        weather = json.loads(answer.read().decode(&quot;utf-8&quot;))[&quot;weather&quot;]
+    if weather[&quot;temperature&quot;] is None:
+        raise ValueError(&quot;no temperature&quot;)
+    return float(weather[&quot;temperature&quot;]), datetime.fromisoformat(weather[&quot;timestamp&quot;]).astimezone(timezone.utc)
+
+
+def temperature_loop():
+    &quot;&quot;&quot;Fetches in the background. An error here never disturbs the watch.&quot;&quot;&quot;
+    last_error = None
+    while True:
+        try:
+            value, when = fetch_temperature()
+            with temperature_lock:
+                temperature[&quot;value&quot;], temperature[&quot;time&quot;] = value, when
+            if last_error:
+                log(f&quot;Temperature: back again ({value:.1f} \u00b0C)&quot;)
+            last_error = None
+        except Exception as e:
+            kind = type(e).__name__
+            if kind != last_error:   # do not repeat the same error every time
+                log(f&quot;Temperature: request failed ({kind})&quot;)
+            last_error = kind
+        time.sleep(TEMPERATURE_EVERY)
+
+
+def current_temperature():
+    &quot;&quot;&quot;(degrees, local time of reading), or None if switched off, unknown or too old.&quot;&quot;&quot;
+    with temperature_lock:
+        value, when = temperature[&quot;value&quot;], temperature[&quot;time&quot;]
+    if not TEMPERATURE or value is None:
+        return None
+    if (datetime.now(timezone.utc) - when).total_seconds() &gt; TEMPERATURE_MAX_AGE:
+        return None
+    return value, when.astimezone()
+
+
+def temperature_log():
+    t = current_temperature()
+    return f&quot;, outside {t[0]:.1f} \u00b0C ({t[1]:%H:%M})&quot; if t else &quot;&quot;
 
 
 def notify(state, extra=&quot;&quot;):
@@ -233,6 +298,9 @@ def post_text(start, duration_sec, head_only=False):
         time=f&quot;{start:%H:%M}&quot;,
         duration=duration_text(duration_sec),
     )
+    t = current_temperature()
+    if t:
+        text += &quot; &quot; + TEMPERATURE_TEXT.format(deg=int(round(t[0])))
     return f&quot;{text}\n\n{MASTODON_TAGS}&quot;.strip()
 
 
@@ -429,6 +497,8 @@ def save_snap(frame, label, boxes=None):
 
 def main():
     threading.Thread(target=reader, daemon=True).start()
+    if TEMPERATURE:
+        threading.Thread(target=temperature_loop, daemon=True).start()
     log(f&quot;Loading bird model {MODEL_PATH} ...&quot;)
     if &quot;/&quot; in MODEL_PATH and not Path(MODEL_PATH).exists():
         log(f&quot;Model not found: {MODEL_PATH}&quot;)
@@ -530,13 +600,13 @@ def main():
                     last_snap = now
             for kind, text in messages:
                 if kind == &quot;occupied&quot;:
-                    notify(&quot;occupied&quot;, text)
+                    notify(&quot;occupied&quot;, text + temperature_log())
                 else:
                     log(text)
 
         empty_text = visit.empty(now)
         if empty_text is not None:
-            notify(&quot;empty&quot;, empty_text)
+            notify(&quot;empty&quot;, empty_text + temperature_log())
             if EMPTY_PICTURE:
                 save_snap(frame, &quot;empty&quot;)   # the box without a bird as it looks now, for training
             done = visit.last_visit
@@ -616,11 +686,14 @@ journalctl -u nestbox-watch -b --no-pager | tail -n 20</code></pre>
 </table>
 <p>The birds the old model missed were the hard ones: a head in the entrance hole at 0.00, a bird half out of the picture at 0.16. The new model gives them 0.49 and 0.67. The bug result is mixed. On the side wall, where it sat on 3 December, its score fell from 0.77 to 0.05. At the very bottom edge of the picture, with only legs and half a body in view, it still reached 0.54. In the first three days with the new model the box reported no visit that was not one, and on 11 December a blue tit came in for almost a minute and scored between 0.82 and 0.94 the whole time.</p>
 <p>The script hardly changed: it asks the model for birds only, so the insect class simply keeps the bug out of the bird class. A check still takes 1.1 seconds on the Pi.</p>
+<h3>21 December: how cold was it?</h3>
+<p>Every visit now gets the outside temperature, in the log and as a last sentence in the report. The idea is to see later whether cold days bring more visitors or longer stays. The value comes from <a href="https://brightsky.dev/">Bright Sky</a>, which passes on the open data of the German weather service and needs no key. The script asks every 15 minutes in the background. If the service does not answer, or the reading is more than two hours old, the sentence is left out and everything else carries on.</p>
+<p>The price is a request that goes out to the internet with a rough location. So the coordinates are those of a point somewhere in town, not of the box, and they appear neither in the log nor in a report. In the script above this part is off until you fill in a place of your own.</p>
 <h3>What is still open</h3>
 <p>The new model has only ever seen an empty box in autumn and winter, lit by infrared. Nest material, daylight through the entrance hole in spring, and chicks are all scenes it does not know. It will need more pictures then, and the box now saves every picture a second time without the green frame, so the next round has clean material to work with.</p>
 <p>The model used to be a second opinion; now most of the decision rests on it. The bug showed what that means: something the model has never seen can score like a bird. Two things limit the damage. A report needs motion, so a still insect is never published, and "occupied" needs three hits within 20 seconds, so a single odd score does nothing. That was put to the test on 9 December, when the sunlit entrance hole twice scored 0.30 to 0.37 for a moment and nothing followed.</p>
 <p>Two weak spots are known. The bug at the very bottom edge of the picture still reaches 0.54, and a bright entrance hole at noon can look like a head. Both go into the next round of training in January, as examples of what is not a bird.</p>
-<p>The same rule has a cost on the other side. A tit that only puts its head through the entrance for a second or two, or keeps coming back with pauses longer than 20 seconds, is recognised but never counted as occupied, so it gets no report. Since 18 December this has happened four times (see <a href="visits.html">Visits</a>). For now I am only counting these looks. The rule stays as it is until it is clear how often they happen.</p>
+<p>The same rule has a cost on the other side. A tit that only puts its head through the entrance for a second or two, or keeps coming back with pauses longer than 20 seconds, is recognised but never counted as occupied, so it gets no report. Between 18 and 24 December this happened seven times (see <a href="visits.html">Visits</a>). For now I am only counting these looks. The rule stays as it is until it is clear how often they happen.</p>
 <div class="pager"><a href="sound.html">&larr; Bird sounds</a><a href="homeassistant.html">Home Assistant &rarr;</a></div>
 </div></main>
 <footer class="site"><div class="wrap">A hobby project, documented for anyone who wants to build something similar. No tracking, no cookies, no external scripts or fonts. Contact: <a href="mailto:birdsarentreal@mailbox.org">birdsarentreal@mailbox.org</a><br>The box files its own reports: <a rel="me" href="https://mastodon.social/@Nest_Box_incident_Desk">@Nest_Box_incident_Desk@mastodon.social</a><br>Code: MIT licence. Texts and photos &copy; 2026 snoth0x53, all rights reserved. Building it yourself is welcome.<br><a href="404.html" class="egg">Birds aren't real.</a> This box is just checking.</div></footer>

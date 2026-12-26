@@ -2,12 +2,14 @@
 """Nest box watch: motion -> bird check -> message to Home Assistant -> post."""
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 snoth0x53
+import json
 import os
 import random
 import sys
 import threading
 import time
-from datetime import datetime
+import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = "rtsp_transport;tcp"
@@ -94,6 +96,19 @@ MASTODON_TEXTS_RARE = [   # turn up now and then, see MASTODON_RARE_SHARE
     "Incident report, {date}. Entry recorded at {time}. The device remained {duration} and did not identify its operator.",
 ]
 MASTODON_RARE_SHARE = 0.2  # 0.0 = never, 1.0 = always
+
+# Outside temperature for the log and the report, from Bright Sky (open data of the
+# German weather service, no key needed; elsewhere you need another source).
+# Off by default, because the request tells that service roughly where you are.
+# Use a point somewhere in your town, never your own address.
+TEMPERATURE = False       # True = ask for the temperature
+TEMPERATURE_LAT = None    # two decimals are plenty, about 1 km
+TEMPERATURE_LON = None
+TEMPERATURE_URL = "https://api.brightsky.dev/current_weather"
+TEMPERATURE_EVERY = 900   # seconds between two requests
+TEMPERATURE_WAIT = 5      # wait at most this many seconds for the answer
+TEMPERATURE_MAX_AGE = 7200  # ignore readings older than this many seconds
+TEMPERATURE_TEXT = "Outside temperature: {deg} \u00b0C."
 # ------------------------------
 
 latest = {"frame": None, "ok": False, "time": 0.0}
@@ -126,6 +141,56 @@ def reader():
         latest["ok"] = False
         log("Stream lost, reconnecting")
         time.sleep(2)
+
+
+temperature = {"value": None, "time": None}   # last good reading, time in UTC
+temperature_lock = threading.Lock()
+
+
+def fetch_temperature():
+    """Asks the weather service once. Returns (degrees, time of reading) or raises."""
+    url = f"{TEMPERATURE_URL}?lat={TEMPERATURE_LAT:.2f}&lon={TEMPERATURE_LON:.2f}"
+    request = urllib.request.Request(url, headers={"User-Agent": "nestbox-watch"})
+    with urllib.request.urlopen(request, timeout=TEMPERATURE_WAIT) as answer:
+        weather = json.loads(answer.read().decode("utf-8"))["weather"]
+    if weather["temperature"] is None:
+        raise ValueError("no temperature")
+    return float(weather["temperature"]), datetime.fromisoformat(weather["timestamp"]).astimezone(timezone.utc)
+
+
+def temperature_loop():
+    """Fetches in the background. An error here never disturbs the watch."""
+    last_error = None
+    while True:
+        try:
+            value, when = fetch_temperature()
+            with temperature_lock:
+                temperature["value"], temperature["time"] = value, when
+            if last_error:
+                log(f"Temperature: back again ({value:.1f} \u00b0C)")
+            last_error = None
+        except Exception as e:
+            kind = type(e).__name__
+            if kind != last_error:   # do not repeat the same error every time
+                log(f"Temperature: request failed ({kind})")
+            last_error = kind
+        time.sleep(TEMPERATURE_EVERY)
+
+
+def current_temperature():
+    """(degrees, local time of reading), or None if switched off, unknown or too old."""
+    with temperature_lock:
+        value, when = temperature["value"], temperature["time"]
+    if not TEMPERATURE or value is None:
+        return None
+    if (datetime.now(timezone.utc) - when).total_seconds() > TEMPERATURE_MAX_AGE:
+        return None
+    return value, when.astimezone()
+
+
+def temperature_log():
+    t = current_temperature()
+    return f", outside {t[0]:.1f} \u00b0C ({t[1]:%H:%M})" if t else ""
 
 
 def notify(state, extra=""):
@@ -176,6 +241,9 @@ def post_text(start, duration_sec, head_only=False):
         time=f"{start:%H:%M}",
         duration=duration_text(duration_sec),
     )
+    t = current_temperature()
+    if t:
+        text += " " + TEMPERATURE_TEXT.format(deg=int(round(t[0])))
     return f"{text}\n\n{MASTODON_TAGS}".strip()
 
 
@@ -372,6 +440,8 @@ def save_snap(frame, label, boxes=None):
 
 def main():
     threading.Thread(target=reader, daemon=True).start()
+    if TEMPERATURE:
+        threading.Thread(target=temperature_loop, daemon=True).start()
     log(f"Loading bird model {MODEL_PATH} ...")
     if "/" in MODEL_PATH and not Path(MODEL_PATH).exists():
         log(f"Model not found: {MODEL_PATH}")
@@ -473,13 +543,13 @@ def main():
                     last_snap = now
             for kind, text in messages:
                 if kind == "occupied":
-                    notify("occupied", text)
+                    notify("occupied", text + temperature_log())
                 else:
                     log(text)
 
         empty_text = visit.empty(now)
         if empty_text is not None:
-            notify("empty", empty_text)
+            notify("empty", empty_text + temperature_log())
             if EMPTY_PICTURE:
                 save_snap(frame, "empty")   # the box without a bird as it looks now, for training
             done = visit.last_visit

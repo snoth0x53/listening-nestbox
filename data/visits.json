@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-20",
+ "updated": "2026-12-26",
  "events": [
   {
    "date": "2026-10-12",
@@ -348,6 +348,36 @@
    "time": "11:57",
    "kind": "visit",
    "note": "One more short look at the entrance, one model hit (0.87)."
+  },
+  {
+   "date": "2026-12-21",
+   "time": "11:30",
+   "kind": "visit",
+   "note": "A blue tit, just under a minute. The regular look without motion found its head in the entrance six seconds before the motion alert. Then down to the floor and out again. Model scores up to 0.92."
+  },
+  {
+   "date": "2026-12-22",
+   "time": "09:24",
+   "kind": "visit",
+   "note": "A short look. Head and beak at the entrance, one model hit (0.88)."
+  },
+  {
+   "date": "2026-12-23",
+   "time": "09:21",
+   "kind": "visit",
+   "note": "A short look. Head and beak at the entrance, one model hit (0.88)."
+  },
+  {
+   "date": "2026-12-24",
+   "time": "09:51",
+   "kind": "visit",
+   "note": "A short look, even less of the head than usual, one model hit (0.75)."
+  },
+  {
+   "date": "2026-12-26",
+   "time": "12:44",
+   "kind": "visit",
+   "note": "A great tit, a minute and a quarter inside, 17 model hits up to 0.96. It climbed to the entrance twice, came back down both times, and looked straight into the lens. 10.5 °C outside."
   }
  ]
 }
